@@ -1,4 +1,4 @@
-const CACHE_NAME = 'survey-geo-builder-v45';
+const CACHE_NAME = 'survey-geo-builder-v46';
 const SHELL_FILES = [
   './manifest.json',
   './icon-192.png?v=41',

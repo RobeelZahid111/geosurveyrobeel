@@ -335,6 +335,13 @@
     white-space:nowrap;text-align:center;pointer-events:none;
     transform:translate(-50%,-50%);
   }
+  .khasra-side-marker{background:none;border:0;pointer-events:none;}
+  .khasra-side-lbl{
+    display:block;padding:1px 3px;border:1px solid rgba(245,158,11,.45);border-radius:2px;
+    background:rgba(255,255,255,.84);color:#7c2d12;font-size:10px;font-weight:700;
+    line-height:1.1;white-space:nowrap;text-align:center;text-shadow:0 1px 1px rgba(255,255,255,.8);
+    pointer-events:none;
+  }
 
   /* Mouza Layers accordion tree */
   .mz-tree{font-size:12px;padding:4px;}
@@ -2980,28 +2987,47 @@ placeholder="90, 60
     return meters / (5.5 * 0.3048);
   }
 
-  function khasraDimensionsHtml(geometry) {
-    if (!geometry || !geometry.coordinates) return '';
+  function khasraSideMeasurements(geometry) {
+    if (!geometry || !geometry.coordinates) return [];
     var polygons = geometry.type === 'Polygon'
       ? [geometry.coordinates]
       : geometry.type === 'MultiPolygon' ? geometry.coordinates : [];
-    var sideRows = [];
-    var totalMeters = 0;
+    var sides = [];
 
     polygons.forEach(function (rings) {
       (rings || []).forEach(function (ring) {
         for (var i = 0; i < ring.length - 1; i++) {
           var a = ring[i], b = ring[i + 1];
           if (!a || !b || !isFinite(a[0]) || !isFinite(a[1]) || !isFinite(b[0]) || !isFinite(b[1])) continue;
-          var meters = map.distance(L.latLng(a[1], a[0]), L.latLng(b[1], b[0]));
+          var start = L.latLng(a[1], a[0]);
+          var end = L.latLng(b[1], b[0]);
+          var meters = map.distance(start, end);
           if (!isFinite(meters) || meters <= 0) continue;
-          totalMeters += meters;
-          sideRows.push('<div>Side ' + (sideRows.length + 1) + ': ' + metersToKarams(meters).toFixed(2) + ' karam</div>');
+          sides.push({
+            start: start,
+            end: end,
+            midpoint: L.latLng((a[1] + b[1]) / 2, (a[0] + b[0]) / 2),
+            meters: meters,
+            karams: metersToKarams(meters)
+          });
         }
       });
     });
 
-    if (!sideRows.length) return '';
+    return sides;
+  }
+
+  function khasraDimensionsHtml(geometry) {
+    var sides = khasraSideMeasurements(geometry);
+    if (!sides.length) return '';
+    var sideRows = sides.map(function (side, index) {
+      return '<div>Side ' + (index + 1) + ': ' + side.karams.toFixed(2) + ' karam</div>';
+    });
+    var totalMeters = 0;
+    sides.forEach(function (side) {
+      totalMeters += side.meters;
+    });
+
     return '<div style="margin-top:6px;"><b>Dimensions (karam):</b>' +
       '<div style="max-height:180px;overflow:auto;">' + sideRows.join('') + '</div>' +
       '<div><b>Total boundary:</b> ' + metersToKarams(totalMeters).toFixed(2) + ' karam</div></div>';
@@ -3032,6 +3058,8 @@ placeholder="90, 60
   // ---- Always-visible khasra number labels (no click needed) ----
   var labelLayer = L.layerGroup().addTo(map);
   var LABEL_ZOOM = 16;
+  var SIDE_DIMENSION_ZOOM = 17;
+  var SIDE_LABEL_LIMIT = 1600;
   function khasraNum(p) {
     p = p || {};
     var v = p.Khasra !== undefined && p.Khasra !== null && p.Khasra !== '' ? p.Khasra : p.Khasra_ID;
@@ -3052,18 +3080,41 @@ placeholder="90, 60
     if (map.getZoom() < LABEL_ZOOM) return;
     var b = map.getBounds();
     var made = 0;
+    var sideMade = 0;
     Object.keys(layers).forEach(function (id) {
       layers[id].eachLayer(function (l) {
-        if (made >= 500) return;
-        var txt = khasraNum(l.feature && l.feature.properties);
-        if (!txt) return;
-        var ll = featureAnchor(l.feature);
-        if (!ll || !b.contains(ll)) return;
-        made++;
-        labelLayer.addLayer(L.marker(ll, {
-          interactive: false, keyboard: false, bubblingMouseEvents: false,
-          icon: L.divIcon({ className: 'khasra-lbl', html: txt })
-        }));
+        var feature = l.feature;
+        if (!feature) return;
+        var txt = khasraNum(feature.properties);
+        if (txt && made < 500) {
+          var ll = featureAnchor(feature);
+          if (ll && b.contains(ll)) {
+            made++;
+            labelLayer.addLayer(L.marker(ll, {
+              interactive: false, keyboard: false, bubblingMouseEvents: false,
+              icon: L.divIcon({ className: 'khasra-lbl', html: txt })
+            }));
+          }
+        }
+        if (map.getZoom() < SIDE_DIMENSION_ZOOM || sideMade >= SIDE_LABEL_LIMIT) return;
+        khasraSideMeasurements(feature.geometry).forEach(function (side) {
+          if (sideMade >= SIDE_LABEL_LIMIT || !b.contains(side.midpoint)) return;
+          var startPoint = map.latLngToContainerPoint(side.start);
+          var endPoint = map.latLngToContainerPoint(side.end);
+          var angle = Math.atan2(endPoint.y - startPoint.y, endPoint.x - startPoint.x) * 180 / Math.PI;
+          if (angle > 90) angle -= 180;
+          if (angle < -90) angle += 180;
+          sideMade++;
+          labelLayer.addLayer(L.marker(side.midpoint, {
+            interactive: false, keyboard: false, bubblingMouseEvents: false,
+            icon: L.divIcon({
+              className: 'khasra-side-marker',
+              html: '<span class="khasra-side-lbl" style="transform:translate(-50%,-50%) rotate(' + angle.toFixed(1) + 'deg)">' + side.karams.toFixed(2) + ' karam</span>',
+              iconSize: [1, 1],
+              iconAnchor: [0.5, 0.5]
+            })
+          }));
+        });
       });
     });
   }
