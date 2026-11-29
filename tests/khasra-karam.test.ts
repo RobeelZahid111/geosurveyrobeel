@@ -9,27 +9,20 @@ const surveyPage = readFileSync(
 const conversionSource = surveyPage.match(
   /function metersToKarams\(meters\) \{[\s\S]*?\n  \}/,
 )?.[0];
-const dimensionsSource = surveyPage.match(
-  /function khasraDimensionsHtml\(geometry\) \{[\s\S]*?\n  \}/,
-)?.[0];
 const sideMeasurementsSource = surveyPage.match(
   /function khasraSideMeasurements\(geometry\) \{[\s\S]*?\n  \}/,
 )?.[0];
+const popupSource = surveyPage.match(
+  /function popupHtml\(p\) \{[\s\S]*?\n  \}/,
+)?.[0];
 
-if (!conversionSource || !dimensionsSource || !sideMeasurementsSource) {
+if (!conversionSource || !sideMeasurementsSource || !popupSource) {
   throw new Error("Khasra dimension calculation was not found.");
 }
 
 const metersToKarams = runInNewContext(`(${conversionSource})`) as (
   meters: number,
 ) => number;
-const khasraDimensionsHtml = runInNewContext(
-  `((map, L) => { ${conversionSource}; ${sideMeasurementsSource}; ${dimensionsSource}; return khasraDimensionsHtml; })(map, L)`,
-  {
-    map: { distance: () => 1.6764 },
-    L: { latLng: (lat: number, lng: number) => ({ lat, lng }) },
-  },
-) as (geometry: unknown) => string;
 const khasraSideMeasurements = runInNewContext(
   `((map, L) => { ${conversionSource}; ${sideMeasurementsSource}; return khasraSideMeasurements; })(map, L)`,
   {
@@ -41,6 +34,9 @@ const khasraSideMeasurements = runInNewContext(
   meters: number;
   karams: number;
 }>;
+const popupHtml = runInNewContext(`(${popupSource})`) as (
+  properties: Record<string, unknown>,
+) => string;
 
 describe("khasra dimensions in karam", () => {
   test("5.5 feet is displayed as 1 karam", () => {
@@ -51,15 +47,12 @@ describe("khasra dimensions in karam", () => {
     expect(metersToKarams(11 * 0.3048)).toBeCloseTo(2, 10);
   });
 
-  test("shows each parcel boundary side and its total in karam", () => {
-    const html = khasraDimensionsHtml({
-      type: "Polygon",
-      coordinates: [[[0, 0], [1, 0], [0, 1], [0, 0]]],
-    });
+  test("keeps side dimensions out of the regular parcel popup", () => {
+    const html = popupHtml({ Khasra_ID: "30/7", Khewat_ID: "12" });
 
-    expect(html).toContain("Side 1: 1.00 karam");
-    expect(html).toContain("Side 3: 1.00 karam");
-    expect(html).toContain("Total boundary:</b> 3.00 karam");
+    expect(html).toContain("30/7");
+    expect(html).not.toContain("Dimensions");
+    expect(html).not.toContain("Total boundary");
   });
 
   test("creates one karam measurement positioned at every parcel side midpoint", () => {
